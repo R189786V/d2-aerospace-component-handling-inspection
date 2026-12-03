@@ -1,0 +1,1407 @@
+BUILD INSTRUCTIONS FOR GOOGLE AI STUDIO (read first):
+1. The app must work fully inside the Google AI Studio preview, in DEMO MODE, without any external server, database or hardware.
+2. Build all 7 pages (Overview, Components, Live Monitoring, AI Inspection, Inspection Records, Hardware Monitor, Settings) so every button, form, filter and chart works in the preview.
+3. In the preview, run the D2 simulator, feature extraction, AI classification and decision policy inside the app, and save data in a persistent in-app store so records survive page reloads. Label all of it DEMO / SYNTHETIC.
+4. Keep the code structured so a separate backend (Python FastAPI + PostgreSQL + MQTT + USB serial, as described below) can replace the in-app demo services later through an API layer. If you cannot run that backend in the preview, still include its source code in a /backend folder, plus a placeholder docker-compose.yml, for later Docker setup.
+5. Camera inspection must use the browser webcam or photo upload, and must work in the preview.
+6. Use Gemini only for optional visual-inspection notes. It must never change the safety decision.
+
+Full specification follows:
+
+# PROJECT IMPLEMENTATION PROMPT
+# D2 Aerospace Component Handling Inspection System
+
+## 1. Project objective
+
+Build a complete, professional, fully functional web-based software application named:
+
+**D2 Aerospace Component Handling Inspection**
+
+Industry: Aerospace and Defense  
+Project type: Physical AI / BLE / Industrial Control Demonstrator
+
+The application will monitor how a sensitive dummy aerospace component is handled inside a foam-lined case. It will identify unusual handling using a BLE three-axis accelerometer, process sensor data through an AI classification pipeline, apply a deterministic inspection policy, and communicate with an Arduino UNO R3 to operate the inspection tray and release gate.
+
+The software must provide:
+
+- Component registration and tracking.
+- Real-time BLE and sensor monitoring.
+- AI-based handling anomaly detection.
+- Camera-based visual inspection.
+- Inspection case management and history.
+- Hardware and communication monitoring.
+- Physical controller feedback.
+- Operator review and reset workflows.
+- A clear audit trail for every event and decision.
+
+This is an engineering demonstrator. Do not present it as a certified aerospace inspection, airworthiness assessment, or proof that a component is physically damaged.
+
+Build a working application, not merely a collection of static UI mockups. All navigation, forms, actions, filters, API calls, data persistence, charts, and status updates must function.
+
+---
+
+# 2. Design and user experience
+
+## 2.1 Overall design
+
+Use a modern aerospace-industry visual identity.
+
+The interface must have a professional, clean and attractive LIGHT THEME.
+
+Design characteristics:
+
+- Light grey or very light blue application background.
+- White cards and panels.
+- Navy-blue sidebar.
+- Aerospace blue primary buttons.
+- Teal secondary accents.
+- Green for normal or verified states.
+- Orange for inspection-required states.
+- Red for critical hardware faults and emergency-stop indications.
+- Purple or neutral blue for review-required states.
+- Professional typography such as Inter.
+- Consistent spacing, rounded cards, subtle shadows and thin borders.
+- Clear icons and readable labels.
+- Attractive but restrained charts and data visualisations.
+
+Avoid excessive animations, decorative gradients, unnecessary widgets, oversized headings and crowded layouts.
+
+Use a professional engineering dashboard aesthetic rather than a generic consumer administration template.
+
+## 2.2 Responsive design
+
+The application must work on:
+
+- Desktop computers.
+- Laptops.
+- Tablets.
+- Mobile browsers.
+
+Use a collapsible sidebar on smaller screens. Convert multi-column dashboards into vertically stacked cards on mobile.
+
+All tables must remain readable and support horizontal scrolling or responsive conversion where appropriate.
+
+## 2.3 Main application navigation
+
+Create a minimal left sidebar with the following navigation:
+
+1. Overview
+2. Components
+3. Live Monitoring
+4. AI Inspection
+5. Inspection Records
+6. Hardware Monitor
+7. Settings
+
+Use a consistent header containing:
+
+- D2 Aerospace branding.
+- Current station name.
+- Current user.
+- System connection indicator.
+- Current operating mode.
+- Notifications or important alerts.
+
+Provide two clearly separated operating modes:
+
+**DEMO MODE:** Uses synthetic data and a simulator.
+
+**LIVE MODE:** Uses actual configured hardware, MQTT and USB serial connections.
+
+Always label synthetic, replayed and live data correctly. Never display simulated readings as live physical measurements.
+
+---
+
+# 3. Actual D2 hardware configuration
+
+The software must be developed around this hardware configuration. Do not introduce additional station hardware.
+
+## 3.1 BLE accelerometer
+
+One three-axis BLE acceleration node is mounted securely inside the foam-lined dummy component case.
+
+Candidate sensor: KKMCN S5 / KSensor.
+
+The software must support:
+
+- X-axis acceleration.
+- Y-axis acceleration.
+- Z-axis acceleration.
+- Stable sensor or case identity.
+- Timestamps.
+- Event duration.
+- Orientation change when available.
+- Sequence information when available.
+- Clipping or saturation flags.
+- Raw advertisement data.
+
+The D2 engineering target is:
+
+- 400 Hz acquisition.
+- A two-second event window.
+- 0.5 seconds of pre-trigger data.
+- 1.5 seconds of post-trigger data.
+- 800 samples per axis for a complete two-second event.
+
+IMPORTANT: The selected sensor's 400 Hz sampling, pre-trigger buffer and direct raw-data transfer have not yet been supplier-validated.
+
+Do not assume that BLE advertisement frequency is equivalent to sensor sampling frequency.
+
+The software must clearly distinguish:
+
+- Raw event samples.
+- Derived sensor features.
+- BLE advertisement data.
+- Gateway connectivity.
+- Verified versus unverified sensor capabilities.
+
+If only an advertisement is received and no complete raw event history is available, the software must not classify the component as NORMAL_HANDLING or mark it ELIGIBLE.
+
+Use an appropriate inspection hold and clearly explain that the required event history is incomplete.
+
+Design a sensor integration adapter so a future verified direct BLE GATT or supported event-download implementation can be connected without rewriting the main application.
+
+## 3.2 GAO 217030 BLE gateway
+
+Use the actual GAO 217030 gateway.
+
+Its role is to:
+
+- Scan BLE advertisements.
+- Receive the sensor's advertised identity and event information.
+- Forward advertisement JSON to the local MQTT broker.
+
+It is not an actuator controller.
+
+Use the D2 MQTT configuration:
+
+- Broker: local AI computer.
+- Port: 61613.
+- Protocol: MQTT over TCP on the trusted local station network.
+- Authentication: dedicated username and password.
+- Anonymous broker access: disabled.
+- Gateway client ID: d2-gao217030-01.
+- Advertisement topic: d2/217030/advertisement.
+- Action response topic: d2/217030/action-response.
+- Beacon command topic: d2/217030/beacon-command.
+- Advertisement publish QoS: 0.
+
+The beacon command topic is only for gateway/beacon-related commands or configuration. Never send servo commands through this topic.
+
+The UNO controller receives servo commands directly over USB serial.
+
+The application must:
+
+- Maintain MQTT connection status.
+- Subscribe to the required topics.
+- Parse incoming JSON.
+- Retain the original payload.
+- Map verified sensor identity to a registered component.
+- Record gateway identity, timestamps and RSSI where available.
+- Reject or flag malformed, stale, duplicate or unidentifiable messages.
+- Reconnect safely after a broker interruption.
+- Never infer normal handling from gateway connectivity alone.
+
+Make gateway address, credentials, topics and connection parameters configurable through protected environment variables and administrator settings.
+
+## 3.3 Arduino UNO R3 controller
+
+The Arduino UNO R3 connects directly to the AI computer over USB serial.
+
+The software must have a dedicated serial communication service.
+
+Use the proposed D2 pin mapping:
+
+| UNO pin | Hardware function |
+|---|---|
+| D9 | Inspection tray MG996R servo signal |
+| D10 | Release gate MG996R servo signal |
+| D2 | Tray OPEN position switch |
+| D3 | Release gate CLOSED position switch |
+| D4 | Manual RESET input |
+| D5 | E-stop auxiliary status input |
+| USB | AI computer serial connection |
+
+Treat these as the proposed D2 engineering pin assignments and make firmware configuration explicit.
+
+Do not use the UNO 5 V or USB power rail to supply the MG996R servo motors. Their power is supplied by the separate regulated servo supply described in the hardware documentation.
+
+## 3.4 MG996R servo motors
+
+There are two MG996R servos:
+
+1. Inspection tray servo.
+2. Miniature release gate servo.
+
+The software must display their separate states and commands.
+
+The controller must move only one servo at a time.
+
+The software must support these separate commands:
+
+- OPEN_INSPECTION_TRAY
+- SET_RELEASE_GATE
+
+Do not assume that moving the inspection tray also means that the release gate is open.
+
+Every command must have a unique command ID.
+
+The application must distinguish:
+
+- Command created.
+- Command sent.
+- Command acknowledged.
+- Command completed.
+- Command failed.
+- Command timed out.
+- Position physically confirmed.
+
+An ACK only confirms that firmware accepted a command. It does not confirm physical movement.
+
+A command can only be displayed as completed when the appropriate feedback is received.
+
+## 3.5 Position switches
+
+The D2 station has two position switches:
+
+- SW1: inspection tray OPEN.
+- SW2: release gate CLOSED.
+
+Display their states separately.
+
+The interface must show whether the tray-open position has been physically confirmed and whether the gate-closed position has been physically confirmed.
+
+Do not invent additional position switches.
+
+There is no dedicated gate-OPEN switch in this configuration. Never display “release gate OPEN — switch confirmed.”
+
+Where a movement cannot be verified by the installed switches, show an appropriate state such as UNCONFIRMED.
+
+## 3.6 Emergency stop
+
+The emergency stop is part of a hardwired electrical safety circuit.
+
+Its normally closed contact interrupts the DC relay-coil circuit, removing servo power through the relay contacts. The auxiliary contact provides status to the UNO.
+
+The software must:
+
+- Display E-stop status.
+- Display any reported stop or controller fault.
+- Inhibit new actuator commands when an emergency stop is active.
+- Clearly indicate that the physical E-stop must be manually released.
+- Never attempt to bypass, reset or replace the hardware E-stop through software.
+
+The physical E-stop is not a normal dashboard control.
+
+---
+
+# 4. Application architecture
+
+Use a clean, maintainable full-stack architecture.
+
+## Frontend
+
+Preferred technologies:
+
+- Next.js or React.
+- TypeScript.
+- Tailwind CSS.
+- Reusable component architecture.
+- Responsive layout.
+- Real-time charts.
+- REST API integration.
+- WebSocket updates.
+
+## Backend
+
+Use:
+
+- Python.
+- FastAPI.
+- Pydantic schemas.
+- SQLAlchemy.
+- MQTT client integration.
+- USB serial integration.
+- scikit-learn for the handling classifier.
+- Pandas and NumPy for data processing.
+
+## Database
+
+Use PostgreSQL as the primary persistent database.
+
+Implement database migrations, indexes, relationships, timestamp fields and appropriate constraints.
+
+Do not use browser local storage as the main database.
+
+## Communication
+
+Use:
+
+- REST API for normal application operations.
+- WebSockets for real-time telemetry, alerts and hardware status.
+- MQTT for GAO gateway advertisements and responses.
+- USB serial for Arduino UNO communications.
+
+## Core pipeline
+
+The most important architectural requirement is:
+
+**SYNTHETIC DATA → SAME SOFTWARE PIPELINE → REAL HARDWARE**
+
+Create a hardware abstraction layer.
+
+The same normalized event structure, feature extraction, AI analysis, policy engine, event storage and dashboard updates must be used in both Demo Mode and Live Mode.
+
+Switch between the simulator and real integrations using configuration.
+
+Do not create one separate AI implementation for simulation and another for real hardware.
+
+The architecture should resemble:
+
+BLE Sensor / Simulator  
+↓  
+Gateway MQTT and verified raw-event acquisition adapters  
+↓  
+Data validation and identity association  
+↓  
+Normalized D2 Event  
+↓  
+Feature Extraction  
+↓  
+AI Handling Classifier  
+↓  
+Deterministic D2 Decision Policy  
+↓  
+Inspection/Release Command Policy  
+↓  
+Arduino UNO USB Serial Adapter  
+↓  
+MG996R Servos and Position Switch Feedback  
+↓  
+Database, Audit Trail and Live Dashboard
+
+The GAO gateway must never be used as the servo controller.
+
+---
+
+# 5. Dashboard — Overview
+
+Create a professional landing page for the D2 inspection station.
+
+The dashboard should make the condition of the active component and physical station immediately understandable.
+
+## Dashboard KPI cards
+
+Display:
+
+- Registered components.
+- Active handling sessions.
+- NORMAL_HANDLING results.
+- INSPECTION_REQUIRED cases.
+- REVIEW_REQUIRED cases.
+- Hardware connectivity.
+
+All metrics must come from the database and actual service status. Do not hardcode production statistics.
+
+## Active component card
+
+Display:
+
+- Component ID.
+- BLE sensor identity.
+- Active session ID.
+- Last event timestamp.
+- Current handling classification.
+- Classification score.
+- Current decision.
+
+## Handling classification panel
+
+Display one of:
+
+- NORMAL_HANDLING
+- IMPACT
+- REPEATED_ROUGH_HANDLING
+
+Include the score, time of analysis, model version and a short explanation.
+
+## Decision panel
+
+Display one of:
+
+- ELIGIBLE
+- INSPECTION_REQUIRED
+- REVIEW_REQUIRED
+
+Use unmistakable visual colour coding.
+
+Show the reason for the decision.
+
+## Physical station state
+
+Display:
+
+- Inspection tray OPEN or not yet confirmed.
+- Release gate CLOSED or not yet confirmed.
+- E-stop status.
+- Arduino UNO connection.
+- GAO gateway connection.
+- MQTT broker connection.
+- Sensor connection and event-data freshness.
+
+Never confuse a software command with a physically confirmed position.
+
+## Event timeline
+
+Show chronological events such as:
+
+- Component identified.
+- Sensor advertisement received.
+- Raw event started.
+- Raw event completed.
+- AI classification completed.
+- Policy decision created.
+- Tray command sent.
+- Controller ACK received.
+- Tray-open switch confirmed.
+- Operator inspection completed.
+- New session started.
+
+The dashboard must update in real time.
+
+---
+
+# 6. Components page — Component Management
+
+Create a complete component register.
+
+Operators must be able to register, view, search and manage dummy aerospace components.
+
+## Component fields
+
+Include:
+
+- Component ID.
+- Component name or description.
+- Serial/reference number.
+- BLE sensor MAC or stable identity.
+- Assigned sensor.
+- Component category.
+- Registration date.
+- Current status.
+- Current inspection decision.
+- Last handling event.
+- Notes.
+
+Allow an authorised operator to associate a BLE sensor with a component.
+
+Prevent duplicate component IDs and unintended duplicate sensor assignments.
+
+## Component list
+
+Provide:
+
+- Search.
+- Filters.
+- Sorting.
+- Pagination.
+- Status labels.
+- View details.
+- Register component.
+- Edit component details.
+- View inspection history.
+
+## Component detail page
+
+Display:
+
+- Component information.
+- Assigned BLE device.
+- Current and previous sessions.
+- Handling event timeline.
+- AI classifications and scores.
+- Inspection decisions.
+- Camera images and visual inspection notes.
+- Controller commands associated with the component.
+- Operator review and reset history.
+
+A component's previous inspection history must never be silently overwritten when a new session starts.
+
+---
+
+# 7. Live Monitoring page
+
+Create a dedicated real-time monitoring workspace.
+
+## Sensor monitoring
+
+Show live X, Y and Z acceleration plots when actual data is available.
+
+Show:
+
+- Acceleration values.
+- Event timestamps.
+- Sensor identity.
+- Gateway identity where available.
+- RSSI where available.
+- Sample count.
+- Sample rate.
+- Event duration.
+- Data completeness.
+- Clipping status.
+- Sequence validation.
+- Data source: LIVE, DEMO or REPLAY.
+
+## Event window visualisation
+
+Represent the D2 two-second event window.
+
+Show:
+
+- 0.5 seconds pre-trigger.
+- 1.5 seconds post-trigger.
+- Expected 400 Hz acquisition.
+- Expected 800 samples per axis when the full event window is successfully acquired.
+
+Do not show an actual 400 Hz data rate unless the raw-data acquisition path reports it.
+
+If the application only receives periodic GAO advertisement messages, show them as advertisement events and not as raw acceleration samples.
+
+## Data-quality indicators
+
+Create clear warnings for:
+
+- Missing samples.
+- Duplicate sequence.
+- Stale data.
+- Missing pre-trigger history.
+- Clipped samples.
+- Unknown case identity.
+- Gateway disconnection.
+- Incomplete event window.
+
+Invalid or incomplete data must never be interpreted as normal handling.
+
+## Real-time updates
+
+Use WebSockets for dashboard updates.
+
+Provide sensible reconnect handling and indicate when the displayed data is no longer live.
+
+---
+
+# 8. AI Inspection page — Handling Anomaly Detection
+
+Implement the actual D2 handling-classification workflow.
+
+Do not substitute a generic AI chatbot for the handling classifier.
+
+## Model
+
+Use a Random Forest classifier with these three classes:
+
+1. NORMAL_HANDLING
+2. IMPACT
+3. REPEATED_ROUGH_HANDLING
+
+## Model inputs
+
+Use:
+
+- Three-axis acceleration.
+- Orientation changes where available.
+- Event duration.
+- Component/case identity.
+- Timestamp.
+- Clipping status.
+- Data completeness.
+
+## Feature extraction
+
+Calculate:
+
+- Peak dynamic acceleration.
+- RMS.
+- Jerk estimate.
+- Pulse duration.
+- Number of peaks.
+- Orientation change.
+
+Version the feature-extraction implementation and the trained model.
+
+## Decision policy
+
+Implement the D2 policy as a deterministic rules layer after the machine-learning model.
+
+Evaluate the conditions in this order:
+
+### A. Missing or invalid event history
+
+Clipped samples, missing required event history or uncertain component identity must never be classified as normal.
+
+Keep the release gate closed and create an inspection hold.
+
+Use INSPECTION_REQUIRED for the documented missing-history and identity inspection conditions.
+
+### B. Impact or repeated rough handling
+
+If the classifier predicts:
+
+- IMPACT, or
+- REPEATED_ROUGH_HANDLING
+
+with a score of at least 0.80:
+
+- Latch INSPECTION_REQUIRED.
+- Automatically request OPEN_INSPECTION_TRAY once for the affected session.
+- Keep the release gate closed.
+- Store the event, classification, score, reason and command ID.
+- Display the physical confirmation from the tray-open switch.
+
+### C. Uncertain classification
+
+If the class is uncertain or features are outside the supported training range:
+
+- Set REVIEW_REQUIRED.
+- Request human review.
+- Keep the release gate closed.
+- Do not automatically release the component.
+
+### D. Normal handling
+
+Only set ELIGIBLE if:
+
+- NORMAL_HANDLING score is at least 0.90.
+- The event history is complete.
+- The component identity is valid.
+- Sensor data passes validation.
+- No inspection latch is active.
+- The system's required hardware conditions are healthy.
+
+ELIGIBLE is not an automatic release command.
+
+An operator must explicitly request any permitted release operation.
+
+### E. Inspection latch
+
+Once INSPECTION_REQUIRED is latched, later normal readings must not clear it automatically.
+
+An authorised operator must review and clear the inspection, then initiate a new handling session using the prescribed reset workflow.
+
+## AI results interface
+
+Display:
+
+- Predicted class.
+- Score.
+- Decision.
+- Model version.
+- Event timestamp.
+- Feature values.
+- Data-quality status.
+- Reason for the outcome.
+- Recommended next action.
+
+Clearly label scores as uncalibrated estimates unless probability calibration has been independently validated.
+
+Do not claim that an IMPACT result proves physical component damage.
+
+---
+
+# 9. Camera and Visual Inspection page
+
+Implement camera-based visual inspection without requiring a dedicated station camera.
+
+The computer's existing webcam or an uploaded component photo must be used.
+
+Do not add a camera to the hardware requirements or create a fictional camera connection to the GAO gateway or Arduino.
+
+## Camera input
+
+Provide two ways to obtain an image:
+
+1. Use Computer Webcam.
+2. Upload Component Photo.
+
+Use the browser's standard webcam access with an explicit permission request.
+
+Allow the operator to:
+
+- Start webcam.
+- Capture an image.
+- Preview the image.
+- Retake the image.
+- Upload an image.
+- Remove or replace an image before submission.
+- Add inspection notes.
+
+If webcam permission is unavailable or denied, the upload option must still work.
+
+## Visual inspection workflow
+
+The visual inspection should be linked to the active component and handling session.
+
+Display:
+
+- Component ID.
+- Inspection session.
+- Image capture/upload time.
+- Image preview.
+- Operator.
+- Visual AI observations, where available.
+- Manual inspection notes.
+- Visual review status.
+
+If an image-analysis provider is configured, use it to produce descriptive visual observations or highlight areas for operator attention.
+
+An optional Google Gemini image-analysis integration may be used through a backend service, with the API key stored securely on the backend.
+
+Do not allow an image-language model to independently declare an aerospace component airworthy or physically undamaged.
+
+Do not let camera analysis override the D2 handling classification or the deterministic safety policy.
+
+Store the original image and its metadata in persistent storage. Store a reference to the image in the database.
+
+Link all captured images to the relevant component, handling session and inspection record.
+
+Provide manual review when image AI is unavailable.
+
+The visual inspection feature must remain usable without any additional camera hardware.
+
+---
+
+# 10. Inspection Records page
+
+Create a complete, searchable inspection history.
+
+Each handling session and inspection decision must create a persistent record.
+
+## Record fields
+
+Include:
+
+- Inspection record ID.
+- Component ID.
+- BLE sensor identity.
+- Session ID.
+- Event timestamp.
+- Handling classification.
+- Classification score.
+- AI model version.
+- Decision.
+- Decision reason.
+- Event-data quality.
+- Tray command.
+- Command ID.
+- Controller ACK.
+- Physical switch confirmation.
+- Release gate state.
+- E-stop state.
+- Visual inspection image references.
+- Visual review findings.
+- Operator notes.
+- Operator identity.
+- Record creation time.
+
+## Inspection history interface
+
+Provide:
+
+- Search by component ID.
+- Search by record/session ID.
+- Filter by date.
+- Filter by handling class.
+- Filter by decision.
+- Filter by operator.
+- Filter by hardware status.
+
+Create a detailed record view showing the event timeline and associated evidence.
+
+Include relevant sensor traces, event information, AI results, switch feedback, photographs and audit events.
+
+Support export of inspection records to CSV and PDF.
+
+Records should be append-only from the normal operator interface. Corrections or administrative changes must create an audit entry instead of silently changing previous evidence.
+
+---
+
+# 11. Hardware Monitor page
+
+Create a dedicated hardware health and communication page.
+
+It must show the actual D2 equipment and its connection state.
+
+## Device panels
+
+### BLE accelerometer
+
+Display:
+
+- Sensor identity.
+- Component assignment.
+- Last advertisement.
+- Last raw event.
+- Data freshness.
+- Event completeness.
+- Clipping status.
+- Verified sample rate, if available.
+
+### GAO 217030
+
+Display:
+
+- Gateway identity.
+- Connection state.
+- MQTT state.
+- Last advertisement.
+- Last message time.
+- Current RSSI where available.
+
+### MQTT broker
+
+Display:
+
+- Host.
+- Port 61613.
+- Connection state.
+- Authentication state.
+- Published/received message counters.
+- Last received message.
+- Subscription status.
+
+Do not show the broker as connected when no connection has been verified.
+
+### Arduino UNO R3
+
+Display:
+
+- USB serial connection.
+- Detected COM port.
+- Firmware communication state.
+- Last heartbeat.
+- Last response.
+- Last controller message.
+- Controller fault state.
+
+### Inspection tray servo
+
+Display:
+
+- MG996R status.
+- Current command.
+- Last command ID.
+- ACK state.
+- Tray OPEN switch state.
+- Movement timeout or fault.
+
+### Release gate servo
+
+Display:
+
+- MG996R status.
+- Current command.
+- Last command ID.
+- ACK state.
+- Gate CLOSED switch state.
+- Release inhibit status.
+
+Never infer gate OPEN confirmation because the current hardware has no gate-OPEN switch.
+
+### Position switches
+
+Display the two switches independently:
+
+- Tray OPEN.
+- Release gate CLOSED.
+
+### Emergency stop
+
+Display the E-stop auxiliary status and any associated stop fault.
+
+State clearly that the safety interruption itself is hardwired.
+
+## Heartbeat and communications
+
+Use a configurable PC heartbeat interval, with one second as the proposed starting value.
+
+Enforce the D2 five-second heartbeat-age rule.
+
+When heartbeat age exceeds five seconds:
+
+- Block new actuation commands.
+- Retain release inhibit.
+- Latch a communication fault.
+- Display the fault clearly.
+- Do not automatically restart actuator operations when communication returns.
+
+---
+
+# 12. Controller commands and physical feedback
+
+Create a dedicated backend controller service.
+
+Use newline-delimited JSON over USB serial.
+
+Support the proposed message categories:
+
+- HEARTBEAT
+- CMD
+- ACK
+- NACK
+- STATE
+- DONE
+- FAULT
+
+A command must include a unique command ID.
+
+The application must reject or safely handle duplicate, expired and invalid commands.
+
+The main inspection action is OPEN_INSPECTION_TRAY.
+
+The release gate command must be separate and must never be triggered by the tray command.
+
+For tray opening:
+
+1. Create unique command ID.
+2. Send OPEN_INSPECTION_TRAY.
+3. Record transmission.
+4. Receive ACK.
+5. Wait for physical tray OPEN switch confirmation.
+6. Receive matching DONE feedback.
+7. Mark command completed only after correct confirmation.
+
+If movement times out, feedback is missing or the switch state is invalid, retain the release inhibit and report a controller fault.
+
+For the release gate, preserve the hardware's fail-closed behaviour. The installed gate switch confirms CLOSED only. Do not invent an OPEN feedback signal or represent an unconfirmed movement as verified.
+
+Never issue simultaneous movement commands to both MG996R servos.
+
+The software must not bypass any firmware limits, E-stop interlocks or hardware protections.
+
+---
+
+# 13. Settings page
+
+Create a clean settings page for authorised administrators.
+
+Organise settings into sections:
+
+## Application settings
+
+- Station name.
+- Operating mode.
+- Date/time display.
+- Data retention settings.
+
+## MQTT settings
+
+- Broker host.
+- Port.
+- Username.
+- Password.
+- Topics.
+- Connection test.
+
+Default D2 gateway port: 61613.
+
+## USB serial settings
+
+- COM port.
+- Firmware communication settings.
+- Configured serial speed.
+- Connection test.
+- Heartbeat monitoring.
+
+Do not assume an undocumented baud rate. Use the value configured in the selected firmware.
+
+## AI settings
+
+- Active Random Forest model.
+- Model version.
+- Feature version.
+- Decision thresholds.
+- Model health.
+- Training dataset information.
+- Validation report.
+- Calibration status.
+
+Only authorised administrators may change model and policy settings.
+
+Maintain an audit log for configuration changes.
+
+## Camera settings
+
+- Webcam permission status.
+- Image retention settings.
+- Optional image-analysis provider.
+- Manual review fallback.
+
+Do not require a camera to be connected for the rest of the application to work.
+
+## Demo and Live settings
+
+Demo mode must use the simulator.
+
+Live mode must use the real integration adapters.
+
+Show a persistent visual indicator of the selected mode.
+
+---
+
+# 14. Database design
+
+Use PostgreSQL with SQLAlchemy models and migrations.
+
+Implement suitable relationships, indexes and timestamps.
+
+Create at least the following logical entities:
+
+1. Components
+2. BLE Devices
+3. Gateways
+4. Handling Sessions
+5. Raw Events
+6. Acceleration Samples
+7. Extracted Features
+8. AI Predictions
+9. Inspection Decisions
+10. Inspection Records
+11. Camera Images
+12. Controller Commands
+13. Controller Feedback
+14. Hardware Status History
+15. Operator Users
+16. Audit Logs
+17. AI Model Versions
+18. Configuration Settings
+
+Every event, analysis, decision and actuator command must be traceable to the correct component and handling session.
+
+Retain the original gateway JSON payload and event metadata where possible.
+
+Retain raw acceleration samples and their sequence/timestamp information when available.
+
+Store camera images in a suitable file or object storage location, with the database retaining the file reference and metadata.
+
+Use database transactions when recording an inspection decision and its associated command.
+
+---
+
+# 15. Backend API integration
+
+Build a documented REST API using FastAPI.
+
+Provide endpoints grouped logically around:
+
+## Components
+
+- GET /api/components
+- POST /api/components
+- GET /api/components/{id}
+- PUT /api/components/{id}
+- GET /api/components/{id}/history
+
+## Handling sessions
+
+- POST /api/sessions
+- GET /api/sessions
+- GET /api/sessions/{id}
+- POST /api/sessions/{id}/reset
+
+## Sensor and gateway events
+
+- POST /api/events
+- GET /api/events
+- GET /api/events/{id}
+- GET /api/events/latest
+- GET /api/gateway/status
+
+The MQTT integration must feed the same backend event pipeline.
+
+## AI inspection
+
+- POST /api/ai/analyze
+- GET /api/ai/results
+- GET /api/ai/models
+- GET /api/ai/models/active
+- POST /api/ai/models/train
+- GET /api/ai/models/validation
+
+## Visual inspection
+
+- POST /api/visual-inspections
+- POST /api/visual-inspections/upload
+- POST /api/visual-inspections/analyze
+- GET /api/visual-inspections/{id}
+
+## Inspection records
+
+- GET /api/inspection-records
+- GET /api/inspection-records/{id}
+- GET /api/inspection-records/export
+
+## Hardware
+
+- GET /api/hardware/status
+- GET /api/hardware/gateway
+- GET /api/hardware/controller
+- GET /api/hardware/commands
+- POST /api/hardware/commands
+
+Validate all command actions and their safety conditions on the server.
+
+Do not rely only on frontend button disabling to enforce the safety policy.
+
+## Realtime
+
+Provide WebSocket channels for:
+
+- Sensor telemetry.
+- Handling events.
+- AI decisions.
+- Inspection status.
+- Hardware connectivity.
+- Controller feedback.
+- Alerts.
+
+Document request and response formats using OpenAPI.
+
+---
+
+# 16. AI model training and validation
+
+Build a backend service for the D2 Random Forest classifier.
+
+Initial data collection target:
+
+- 30 NORMAL_HANDLING sequences.
+- 30 padded IMPACT sequences.
+- 30 REPEATED_ROUGH_HANDLING sequences.
+
+Collect across multiple operators, orientations and sessions.
+
+Split datasets by complete case session, not randomly by individual samples, to avoid data leakage.
+
+Store:
+
+- Dataset version.
+- Feature extraction version.
+- Model version.
+- Training date.
+- Class counts.
+- Validation results.
+- Confusion matrix.
+- Unknown/out-of-range rate.
+- False inspection rate.
+- Model configuration.
+
+The source proposal's acceptance targets are:
+
+- At least 95% detection of known inspection events.
+- No more than 5% false inspection decisions on normal trials.
+- Decision latency within three seconds after the event window completes.
+
+These are proposed validation targets, not achieved results.
+
+Do not display these targets as actual model performance.
+
+Until a valid trained model is installed and validated, clearly identify the model as unavailable, untrained or demonstration-only. Do not generate fake live confidence values.
+
+---
+
+# 17. Demo mode and synthetic simulator
+
+Implement a built-in D2 simulator so the application can be tested without connecting physical equipment.
+
+The simulator must generate data through the same normalized event pipeline used by real hardware.
+
+Provide controlled test scenarios:
+
+1. Normal carrying.
+2. Controlled rotation.
+3. Padded impact.
+4. Repeated rough handling.
+5. Incomplete event history.
+6. Clipped sensor data.
+7. Unknown component identity.
+8. Gateway offline.
+9. MQTT connection lost.
+10. Arduino USB disconnected.
+11. Missing position-switch feedback.
+12. E-stop activated.
+13. Controller heartbeat timeout.
+
+The simulator must show the expected AI classification, policy decision, command lifecycle and physical feedback.
+
+Label every simulated reading, sensor, controller response and physical state as DEMO or SYNTHETIC.
+
+Do not create an impression that simulated servos physically moved.
+
+Provide start, pause, reset and scenario selection controls.
+
+---
+
+# 18. Safety and fail-safe rules
+
+These rules are mandatory.
+
+1. The release gate must remain fail-closed.
+2. IMPACT or REPEATED_ROUGH_HANDLING at a score of at least 0.80 must latch INSPECTION_REQUIRED and request inspection tray opening.
+3. A flagged case must not automatically release.
+4. NORMAL_HANDLING must reach at least 0.90 with complete valid event history before the decision can become ELIGIBLE.
+5. ELIGIBLE does not itself command gate release.
+6. Uncertain class or out-of-range features result in REVIEW_REQUIRED.
+7. Missing required event history, clipped data or uncertain component identity must never be treated as normal.
+8. An active inspection latch must not be cleared by later normal sensor readings.
+9. ACK is not proof of physical movement.
+10. Correct position-switch feedback is required for verified actuator completion.
+11. A communication failure must not cause an automatic release.
+12. A heartbeat older than five seconds blocks new actuation.
+13. The E-stop remains a hardwired protection.
+14. Manual reset is separate from the E-stop.
+15. Recovery from a fault must not automatically restart actuator movement.
+
+Every blocked action must display a clear reason.
+
+All decisions must be auditable.
+
+---
+
+# 19. Security and reliability
+
+Implement:
+
+- Secure administrator and operator authentication.
+- Role-based access for sensitive actions.
+- Backend validation of all requests.
+- Password hashing.
+- Environment-based secrets.
+- No API keys exposed in frontend code.
+- MQTT authentication.
+- Input validation.
+- Upload size/type validation.
+- Safe error handling.
+- Structured application logging.
+- Persistent audit logs.
+- Database backup guidance.
+
+Never place gateway, database or AI-provider credentials in source code.
+
+---
+
+# 20. Testing requirements
+
+Create automated backend and frontend tests.
+
+Test at least:
+
+- Component registration and duplicate prevention.
+- Valid and invalid gateway payloads.
+- Sensor identity association.
+- Missing sensor.
+- Stale data.
+- Duplicate events.
+- Clipped data.
+- Incomplete event history.
+- Correct AI feature extraction.
+- All three handling classes.
+- All three decision states.
+- Inspection latch behaviour.
+- No automatic release.
+- Tray-open command lifecycle.
+- Duplicate command rejection.
+- Incorrect switch feedback.
+- Controller disconnection.
+- Gateway disconnection.
+- MQTT broker interruption.
+- Heartbeat timeout.
+- E-stop status.
+- Manual reset workflow.
+- Webcam permission denied.
+- Image upload and persistence.
+- Visual-analysis provider failure.
+- Database error.
+- WebSocket reconnect.
+- CSV and PDF record export.
+
+Include simulated integration tests for the UNO serial interface and MQTT gateway.
+
+Do not claim physical hardware tests have passed unless they have actually been performed.
+
+---
+
+# 21. Windows deployment and hardware connection
+
+Provide detailed Windows setup instructions.
+
+The application must support a Windows computer connected to the Arduino UNO R3 through a COM port.
+
+Explain the difference between:
+
+- Running the Python backend natively on Windows so it can access the USB serial COM port.
+- Running the backend in Docker with an explicitly configured USB passthrough solution.
+
+Do not assume Docker Desktop Linux containers can automatically access the Windows COM port.
+
+Provide a practical recommended setup:
+
+- PostgreSQL in Docker.
+- MQTT broker in Docker.
+- Python/FastAPI hardware backend running natively on Windows for direct COM-port access.
+- React/Next.js frontend served locally.
+
+Also document a supported USB passthrough approach if the project later uses WSL.
+
+Include:
+
+- Installation instructions.
+- Environment configuration.
+- Database setup.
+- MQTT setup.
+- Backend startup.
+- Frontend startup.
+- Arduino serial configuration.
+- Demo mode instructions.
+- Live mode commissioning checklist.
+
+---
+
+# 22. Final delivery requirements
+
+Generate the complete application source code.
+
+Deliver:
+
+1. Fully functional responsive frontend.
+2. Python FastAPI backend.
+3. PostgreSQL database models and migrations.
+4. MQTT gateway integration.
+5. Arduino USB serial integration service.
+6. D2 AI handling classifier and policy engine.
+7. Camera and uploaded-photo inspection workflow.
+8. Hardware monitoring.
+9. Inspection records and audit history.
+10. Demo simulator.
+11. Automated tests.
+12. Docker configuration for appropriate services.
+13. .env.example.
+14. README.md.
+15. PROJECT-SPECIFICATION.md.
+16. API documentation.
+17. Windows installation and deployment instructions.
+
+Use a clean folder structure, reusable components, strong typing, clear backend service boundaries and readable code.
+
+All pages must be connected to real application state and backend endpoints. Buttons must perform their stated actions. Forms must validate and persist their data. Do not leave decorative or non-functional controls.
+
+Do not invent additional D2 hardware, extra sensors, additional switches, an external camera, a second gateway or a new actuator.
+
+Do not replace the actual D2 hardware architecture with a generic IoT design.
+
+The finished application must be recognisably designed for the D2 Aerospace Component Handling Inspection project, with the correct hardware, AI classes, decision states, physical feedback and fail-safe behaviour.
+
+**Most important implementation principle: SYNTHETIC DATA → SAME SOFTWARE PIPELINE → REAL HARDWARE.**
+
+Build the system so the simulator can be replaced by the real sensor, GAO gateway and Arduino controller without rewriting the core application.
+
+The result must be a professional, maintainable and fully functional engineering demonstrator, not a static dashboard prototype.

@@ -1,0 +1,16 @@
+node_modules
+dist
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+backend/.venv
+backend/venv
+backend/__pycache__
+**/__pycache__
+*.pyc
+.pytest_cache
+backend/storage

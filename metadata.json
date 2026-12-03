@@ -1,0 +1,6 @@
+{
+  "name": "D2 Aerospace Component Handling Inspection",
+  "description": "Physical AI, BLE accelerometer, and Arduino UNO controller demonstrator for aerospace component handling inspection.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

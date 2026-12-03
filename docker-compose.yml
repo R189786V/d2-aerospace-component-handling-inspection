@@ -1,0 +1,111 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: d2-postgres
+    environment:
+      POSTGRES_DB: ${D2_DB_NAME:-d2_inspection}
+      POSTGRES_USER: ${D2_DB_USER:-d2_user}
+      POSTGRES_PASSWORD: ${D2_DB_PASSWORD:-CHANGE_ME_DB_PASSWORD}
+    ports:
+      - "5432:5432"
+    volumes:
+      - d2_pgdata:/var/lib/postgresql/data
+      - ./backend/migrations/001_initial.sql:/docker-entrypoint-initdb.d/001_initial.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${D2_DB_USER:-d2_user} -d ${D2_DB_NAME:-d2_inspection}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - d2_network
+    restart: unless-stopped
+
+  mosquitto:
+    image: eclipse-mosquitto:2.0
+    container_name: d2-mosquitto
+    environment:
+      D2_MQTT_USERNAME: ${D2_MQTT_USERNAME:-d2_station_svc}
+      D2_MQTT_PASSWORD: ${D2_MQTT_PASSWORD:-CHANGE_ME_MQTT_PASSWORD}
+    ports:
+      - "61613:61613"
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - d2_mosquitto_data:/mosquitto/data
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        mosquitto_passwd -b -c /mosquitto/data/pwfile "$${D2_MQTT_USERNAME}" "$${D2_MQTT_PASSWORD}"
+        chown mosquitto:mosquitto /mosquitto/data/pwfile
+        chmod 0700 /mosquitto/data/pwfile
+        exec /usr/sbin/mosquitto -c /mosquitto/config/mosquitto.conf
+    networks:
+      - d2_network
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: d2-backend
+    environment:
+      D2_STATION_NAME: ${D2_STATION_NAME:-D2-BAY-01}
+      D2_OPERATING_MODE: ${D2_OPERATING_MODE:-DEMO}
+      D2_DATABASE_URL: postgresql+psycopg2://${D2_DB_USER:-d2_user}:${D2_DB_PASSWORD:-CHANGE_ME_DB_PASSWORD}@postgres:5432/${D2_DB_NAME:-d2_inspection}
+      D2_JWT_SECRET: ${D2_JWT_SECRET:-CHANGE_ME_JWT_SECRET}
+      D2_MQTT_HOST: mosquitto
+      D2_MQTT_PORT: ${D2_MQTT_PORT:-61613}
+      D2_MQTT_USERNAME: ${D2_MQTT_USERNAME:-d2_station_svc}
+      D2_MQTT_PASSWORD: ${D2_MQTT_PASSWORD:-CHANGE_ME_MQTT_PASSWORD}
+      D2_MQTT_GATEWAY_ID: ${D2_MQTT_GATEWAY_ID:-d2-gao217030-01}
+      D2_MQTT_TOPIC_ADVERTISEMENT: ${D2_MQTT_TOPIC_ADVERTISEMENT:-d2/217030/advertisement}
+      D2_MQTT_TOPIC_ACTION_RESPONSE: ${D2_MQTT_TOPIC_ACTION_RESPONSE:-d2/217030/action-response}
+      D2_MQTT_TOPIC_BEACON_COMMAND: ${D2_MQTT_TOPIC_BEACON_COMMAND:-d2/217030/beacon-command}
+      D2_SERIAL_PORT: ${D2_SERIAL_PORT:-COM3}
+      D2_SERIAL_BAUD: ${D2_SERIAL_BAUD:-115200}
+      D2_HEARTBEAT_INTERVAL_SEC: ${D2_HEARTBEAT_INTERVAL_SEC:-1.0}
+      D2_HEARTBEAT_TIMEOUT_SEC: ${D2_HEARTBEAT_TIMEOUT_SEC:-5.0}
+      D2_IMPACT_THRESHOLD: ${D2_IMPACT_THRESHOLD:-0.80}
+      D2_NORMAL_THRESHOLD: ${D2_NORMAL_THRESHOLD:-0.90}
+      D2_GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      D2_IMAGE_STORAGE_DIR: /app/storage/visual_inspections
+    ports:
+      - "8000:8000"
+    volumes:
+      - d2_visual_storage:/app/storage/visual_inspections
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mosquitto:
+        condition: service_started
+    networks:
+      - d2_network
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: d2-frontend
+    environment:
+      PORT: 3000
+      NODE_ENV: production
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      BACKEND_URL: http://backend:8000
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    ports:
+      - "3000:3000"
+    depends_on:
+      backend:
+        condition: service_started
+    networks:
+      - d2_network
+    restart: unless-stopped
+
+networks:
+  d2_network:
+    driver: bridge
+
+volumes:
+  d2_pgdata:
+  d2_mosquitto_data:
+  d2_visual_storage:
